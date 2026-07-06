@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "functions": {
+    "api/index.php": {
+      "runtime": "vercel-php@0.7.3"
+    }
+  },
+  "env": {
+    "APP_NAME": "KeranjangPintar",
+    "APP_KEY": "base64:sC7/5kMWNaFasijk8XDkfBkXdWk5VehfOx7iUcAOras=",
+    "APP_ENV": "production",
+    "APP_DEBUG": "false",
+    "APP_URL": "https://groceries-mocha-three.vercel.app",
+    "ASSET_URL": "https://groceries-mocha-three.vercel.app",
+    "LOG_CHANNEL": "stderr",
+    "SESSION_DRIVER": "cookie",
+    "CACHE_DRIVER": "array",
+    "VIEW_COMPILED_PATH": "/tmp",
+    "VERCEL": "1"
+  },
+  "routes": [
+    {
+      "src": "/(css|js|images|favicon\\.ico)(.*)",
+      "dest": "/public/$1$2"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/api/index.php"
+    }
+  ]
+}
