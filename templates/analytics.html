@@ -1,0 +1,1125 @@
+{% extends "base.html" %}
+{% set active_page = 'analytics' %}
+
+{% block title %}KeranjangPintar: Ringkasan Pengeluaran Bulanan{% endblock %}
+
+{% block head_extra %}
+<meta name="description" content="Lihat total belanja bulanan, perbandingan Groceries dan Jajan, serta rincian item dari Google Sheets Anda.">
+<script>
+  window.AppConfig = {
+    hasEnvScriptUrl: {{ 'true' if has_env_script_url else 'false' }}
+  };
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block nav_actions %}
+<button type="button" class="nav-link" id="btnNavSetup" style="background:transparent;border:1px solid var(--line-strong);">
+  <span class="nav-label">Panduan Setup</span>
+  <span class="sr">Buka panduan Google Apps Script</span>
+</button>
+{% endblock %}
+
+{% block content %}
+<section class="analytics-hero wrap" aria-labelledby="analytics-title">
+  <h1 class="h1" id="analytics-title">Pengeluaran bulanan<br>dari spreadsheet Anda.</h1>
+  <p class="lede" style="margin-top:14px;">Masukkan Web App URL dari Google Apps Script untuk membaca data belanja dan mengelompokkannya berdasarkan bulan dan kategori.</p>
+
+  <form class="source-form" id="fetchForm">
+    <div class="field">
+      <label for="inputScriptUrlDash">Google Apps Script Web App URL</label>
+      <input type="url" id="inputScriptUrlDash" class="text-input" placeholder="https://script.google.com/macros/s/.../exec">
+    </div>
+    <button type="submit" class="btn" id="btnFetchData">Muat Data</button>
+    <button type="button" class="btn-line" id="btnOpenSetup">Panduan Setup</button>
+  </form>
+</section>
+
+<div class="wrap">
+  <div class="analytics-loading" id="loadingState" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <span>Mengambil baris belanja dari Google Sheets...</span>
+  </div>
+
+  <div class="analytics-error" id="errorState" role="alert">
+    <strong>Gagal mengambil data.</strong>
+    <span id="errorMessage">Periksa URL Google Apps Script dan pastikan fungsi doGet() sudah di-deploy dengan akses Anyone.</span>
+  </div>
+
+  <section class="analytics-state" id="emptyState" aria-labelledby="empty-title">
+    <p class="eyebrow">Menunggu Sumber Data</p>
+    <h2 class="h2" id="empty-title">Belum ada data yang dimuat.</h2>
+    <p class="lede">Tempel URL deployment Google Apps Script Anda di kolom atas lalu tekan Muat Data. Jika fungsi <code>doGet()</code> belum dipasang, buka Panduan Setup untuk menyalin kodenya.</p>
+  </section>
+
+  <section class="kpi-strip" id="statsSection" aria-label="Ringkasan total pengeluaran">
+    <div class="kpi-grid">
+      <div class="kpi-item is-total">
+        <span class="kpi-label">Total Pengeluaran</span>
+        <span class="kpi-value" id="statTotalSpending">Rp0</span>
+        <span class="kpi-note" id="statSheetLabel">Sheet aktif</span>
+      </div>
+      <div class="kpi-item is-avg">
+        <span class="kpi-label">Rata-rata per Bulan</span>
+        <span class="kpi-value" id="statMonthlyAvg">Rp0</span>
+        <span class="kpi-share is-amber" id="statPeakBadge">Puncak: -</span>
+        <span class="kpi-note" id="statPeriodMeta">0 bulan tercatat</span>
+      </div>
+      <div class="kpi-item is-groceries">
+        <span class="kpi-label">Groceries (Kebutuhan)</span>
+        <span class="kpi-value" id="statGroceriesTotal">Rp0</span>
+        <span class="kpi-share is-groceries" id="statGroceriesPct">0%</span>
+        <span class="kpi-note" id="statGroceriesCount">0 baris transaksi</span>
+      </div>
+      <div class="kpi-item is-jajan">
+        <span class="kpi-label">Jajan (Non-esensial)</span>
+        <span class="kpi-value" id="statJajanTotal">Rp0</span>
+        <span class="kpi-share is-jajan" id="statJajanPct">0%</span>
+        <span class="kpi-note" id="statJajanCount">0 baris transaksi</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="charts-section" id="chartSection" aria-label="Grafik pengeluaran">
+    <div class="charts-grid">
+      <div class="chart-block">
+        <div>
+          <p class="eyebrow">Tren Bulanan</p>
+          <h2 class="h2" style="margin-top:6px;">Berapa total belanja tiap bulan?</h2>
+        </div>
+        <div class="chart-meta-row">
+          <div class="chart-legend-bar" aria-hidden="true">
+            <span class="chart-legend-chip"><span class="dot" style="background:var(--data-groceries);"></span>Groceries</span>
+            <span class="chart-legend-chip"><span class="dot" style="background:var(--data-jajan-fill);"></span>Jajan</span>
+            <span class="chart-legend-chip"><span class="dash-line"></span>Rata-rata bulanan</span>
+          </div>
+        </div>
+        <div class="chart-canvas-box">
+          <canvas id="monthlyChart" aria-label="Grafik batang bertumpuk Groceries dan Jajan per bulan"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-block">
+        <div>
+          <p class="eyebrow">Komposisi Kategori</p>
+          <h2 class="h2" style="margin-top:6px;">Groceries vs Jajan</h2>
+        </div>
+        <div class="chart-meta-row">
+          <div class="split-bar" id="analyticsSplitBar" role="img" aria-label="Rasio total Groceries dibanding Jajan">
+            <div class="split-seg is-groceries" id="analyticsSplitG" style="width:0%;"></div>
+            <div class="split-seg is-jajan" id="analyticsSplitJ" style="width:0%;"></div>
+          </div>
+        </div>
+        <div class="chart-canvas-box is-donut">
+          <div class="donut-stage">
+            <canvas id="categoryBreakdownChart" aria-label="Diagram donat perbandingan Groceries dan Jajan"></canvas>
+          </div>
+          <div class="donut-legend-grid" id="categoryBreakdownLegend"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="top-items-section" id="topItemsSection" aria-labelledby="top-items-title">
+    <div>
+      <p class="eyebrow">Peringkat Pengeluaran</p>
+      <h2 class="h2" id="top-items-title" style="margin-top:6px;">Uang paling banyak habis untuk apa?</h2>
+      <p class="lede" style="margin-top:8px;">Lima barang dengan total nominal tertinggi dari seluruh baris yang dimuat.</p>
+    </div>
+    <div class="rank-list" id="topItemsList"></div>
+  </section>
+
+  <section class="months-section" id="monthlyBreakdownSection" aria-labelledby="breakdown-title">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Rincian Transaksi</p>
+        <h2 class="h2" id="breakdown-title">Daftar barang per bulan.</h2>
+      </div>
+      <div class="section-actions">
+        <button type="button" class="btn-line" id="btnExpandAll">Buka Semua</button>
+        <button type="button" class="btn-line" id="btnCollapseAll">Tutup Semua</button>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <label for="searchItemInput" class="sr">Cari nama barang atau catatan</label>
+      <input type="search" id="searchItemInput" class="text-input" placeholder="Cari barang atau catatan...">
+      <label for="filterCategorySelect" class="sr">Filter kategori</label>
+      <select id="filterCategorySelect" class="text-input" style="max-width:190px;font-family:var(--sans);font-size:14px;">
+        <option value="all">Semua kategori</option>
+        <option value="Groceries">Groceries</option>
+        <option value="Jajan">Jajan</option>
+      </select>
+      <span id="filterResultNote" class="field-hint"></span>
+    </div>
+
+    <div class="accordion-list" id="monthlyAccordionContainer"></div>
+  </section>
+</div>
+
+<section class="on-blue" aria-labelledby="guide-band-title">
+  <div class="wrap blue-grid">
+    <div class="blue-copy">
+      <p class="eyebrow">Koneksi Data</p>
+      <h2 class="h2" id="guide-band-title">Membaca langsung lewat fungsi doGet().</h2>
+      <p class="body-blue">Pastikan Google Apps Script Anda memiliki fungsi <code>doGet()</code> yang melayani parameter <code>action=getData</code> agar halaman ini dapat menarik baris belanja terbaru tanpa duplikasi data.</p>
+      <div class="blue-actions">
+        <button type="button" class="btn btn-on-blue" id="btnOpenSetupBlue">Salin Kode doGet()</button>
+        <a class="btn btn-line btn-line-blue" href="{{ url_for('index') }}">Kembali ke Pindai Struk</a>
+      </div>
+    </div>
+
+    <div class="ticket" aria-label="Status koneksi Google Apps Script">
+      <div class="ticket-main">
+        <div class="ticket-flow">
+          <div class="ticket-node">
+            <span class="ticket-code">SHEET</span>
+            <span class="ticket-label">Google Sheets</span>
+          </div>
+          <span class="ticket-dash" aria-hidden="true"></span>
+          <div class="ticket-node" style="text-align:right;">
+            <span class="ticket-code">REKAP</span>
+            <span class="ticket-label">Browser Anda</span>
+          </div>
+        </div>
+        <dl class="ticket-meta">
+          <dt>Endpoint</dt>
+          <dt>Sumber URL</dt>
+          <dd>GET action=getData</dd>
+          <dd id="ticketSourceMode">Belum diatur</dd>
+        </dl>
+      </div>
+      <p class="ticket-stub">
+        <b>IDR</b>
+        <small>Rekap<br>bulanan</small>
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block footer_links %}
+<button type="button" id="btnFooterSetup" style="background:none;border:0;padding:0;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;">Panduan Apps Script</button>
+{% endblock %}
+
+{% block modals %}
+<div class="modal-backdrop" id="setupModal" role="dialog" aria-modal="true" aria-labelledby="setupModalTitle">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2 class="h3" id="setupModalTitle">Panduan Setup doGet()</h2>
+      <button type="button" class="btn-line btn-icon" id="btnCloseSetup" aria-label="Tutup panduan">
+        <svg class="icon" aria-hidden="true"><use href="#kp-close"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <ol class="setup-steps">
+        <li><span class="num">01</span><span>Buka spreadsheet Anda, lalu pilih <strong>Extensions &gt; Apps Script</strong>.</span></li>
+        <li><span class="num">02</span><span>Tambahkan fungsi <code>doGet()</code> berikut di bawah fungsi <code>doPost()</code> yang sudah ada.</span></li>
+      </ol>
+
+      <div class="code-panel">
+        <div class="code-bar">
+          <span>Code.gs: doGet()</span>
+          <button type="button" class="btn btn-on-blue" id="btnCopyCode" style="min-height:44px;padding:8px 16px;font-size:13px;">
+            <svg class="icon" aria-hidden="true"><use href="#kp-copy"/></svg>
+            Salin Kode
+          </button>
+        </div>
+        <div class="code-scroll">
+          <pre id="setupScriptCode">function doGet(e) {
+  try {
+    var action = (e &amp;&amp; e.parameter &amp;&amp; e.parameter.action) || "";
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (action === "getSheetNames") {
+      var sheets = ss.getSheets().map(function(s) {
+        return s.getName();
+      });
+      return ContentService.createTextOutput(
+        JSON.stringify({ success: true, sheets: sheets })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === "getData") {
+      var sheetName = (e &amp;&amp; e.parameter &amp;&amp; e.parameter.sheet) || null;
+      var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getActiveSheet();
+
+      if (!sheet) {
+        return ContentService.createTextOutput(
+          JSON.stringify({ success: false, error: "Sheet not found: " + sheetName })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var data = sheet.getDataRange().getValues();
+      if (data.length === 0) {
+        return ContentService.createTextOutput(
+          JSON.stringify({ success: true, sheetName: sheet.getName(), data: [] })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var headers = data[0];
+      var rows = [];
+      for (var i = 1; i &lt; data.length; i++) {
+        var obj = {};
+        for (var j = 0; j &lt; headers.length; j++) {
+          obj[headers[j]] = data[i][j];
+        }
+        rows.push(obj);
+      }
+
+      return ContentService.createTextOutput(
+        JSON.stringify({ success: true, sheetName: sheet.getName(), data: rows })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(
+      JSON.stringify({ success: false, error: "Unknown action: " + action })
+    ).setMimeType(ContentService.MimeType.JSON);
+
+  } catch (error) {
+    return ContentService.createTextOutput(
+      JSON.stringify({ success: false, error: error.toString() })
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
+}</pre>
+        </div>
+      </div>
+
+      <ol class="setup-steps">
+        <li><span class="num">03</span><span>Klik <strong>Save</strong> (Ctrl+S), lalu <strong>Deploy &gt; New Deployment</strong>.</span></li>
+        <li><span class="num">04</span><span>Pilih Type: <strong>Web App</strong>, Execute as: <strong>Me</strong>, Access: <strong>Anyone</strong>, lalu klik <strong>Deploy</strong>.</span></li>
+        <li><span class="num">05</span><span>Salin <strong>Web App URL</strong> terbaru dan tempel pada kolom URL di bagian atas halaman ini.</span></li>
+      </ol>
+      <p class="field-hint">Setiap New Deployment menghasilkan URL baru. Selalu gunakan URL terbaru.</p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" id="btnDoneSetup">Tutup Panduan</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  "use strict";
+
+  var MONTH_NAMES_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  var MONTH_SHORT_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  var rawRows = [];
+  var currentSheetName = "";
+  var monthlyChartInstance = null;
+  var categoryChartInstance = null;
+  var lastFocusedEl = null;
+
+  var urlInput = document.getElementById("inputScriptUrlDash");
+  var fetchBtn = document.getElementById("btnFetchData");
+  var loadingState = document.getElementById("loadingState");
+  var errorState = document.getElementById("errorState");
+  var errorMessage = document.getElementById("errorMessage");
+  var emptyState = document.getElementById("emptyState");
+  var statsSection = document.getElementById("statsSection");
+  var chartSection = document.getElementById("chartSection");
+  var topItemsSection = document.getElementById("topItemsSection");
+  var breakdownSection = document.getElementById("monthlyBreakdownSection");
+  var accordionContainer = document.getElementById("monthlyAccordionContainer");
+  var searchInput = document.getElementById("searchItemInput");
+  var categorySelect = document.getElementById("filterCategorySelect");
+  var filterNote = document.getElementById("filterResultNote");
+  var setupModal = document.getElementById("setupModal");
+
+  function getCsrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute("content") : "";
+  }
+
+  function formatRupiah(num) {
+    return new Intl.NumberFormat("id-ID", {
+      style: "currency",
+      currency: "IDR",
+      maximumFractionDigits: 0
+    }).format(num);
+  }
+
+  function escapeHtml(text) {
+    return String(text || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  function parseNumber(val) {
+    if (typeof val === "number") return val;
+    if (typeof val === "string") {
+      var cleaned = val.replace(/[^0-9.,\-]/g, "").replace(/\./g, "").replace(",", ".");
+      return parseFloat(cleaned) || 0;
+    }
+    return 0;
+  }
+
+  function parseDateToMonthKey(dateStr) {
+    if (!dateStr) return null;
+    if (typeof dateStr === "string") {
+      var parts = dateStr.split("/");
+      if (parts.length === 3) {
+        var day = parseInt(parts[0], 10);
+        var month = parseInt(parts[1], 10);
+        var year = parseInt(parts[2], 10);
+        if (day && month && year) {
+          return year + "-" + String(month).padStart(2, "0");
+        }
+      }
+      var parsed = new Date(dateStr);
+      if (!isNaN(parsed.getTime()) && parsed.getFullYear() > 1970 && parsed.getFullYear() < 2100) {
+        return parsed.getFullYear() + "-" + String(parsed.getMonth() + 1).padStart(2, "0");
+      }
+      return null;
+    }
+    var d = new Date(dateStr);
+    if (!isNaN(d.getTime()) && d.getFullYear() > 1970 && d.getFullYear() < 2100) {
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+    }
+    return null;
+  }
+
+  function formatDate(dateStr) {
+    if (!dateStr) return "-";
+    if (typeof dateStr === "string" && dateStr.indexOf("/") !== -1 && dateStr.length <= 10) return dateStr;
+    var d = new Date(dateStr);
+    if (isNaN(d.getTime())) return String(dateStr).slice(0, 10);
+    return d.getDate() + " " + MONTH_NAMES_ID[d.getMonth()] + " " + d.getFullYear();
+  }
+
+  function monthKeyToLabel(key) {
+    var parts = key.split("-");
+    return MONTH_NAMES_ID[parseInt(parts[1], 10) - 1] + " " + parts[0];
+  }
+
+  function monthKeyToShortLabel(key) {
+    var parts = key.split("-");
+    return MONTH_SHORT_ID[parseInt(parts[1], 10) - 1] + " '" + parts[0].slice(2);
+  }
+
+  function formatCompactRupiah(val) {
+    if (val >= 1000000) return "Rp" + (val / 1000000).toFixed(1).replace(".", ",") + "jt";
+    if (val >= 1000) return "Rp" + Math.round(val / 1000) + "rb";
+    return "Rp" + Math.round(val);
+  }
+
+  function normalizeCategory(rawCat) {
+    return String(rawCat || "").trim().toLowerCase() === "jajan" ? "Jajan" : "Groceries";
+  }
+
+  function showToast(message, type) {
+    var container = document.getElementById("toastContainer");
+    if (!container) return;
+    var toast = document.createElement("div");
+    toast.className = "toast" + (type === "error" ? " is-error" : type === "success" ? " is-success" : "");
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(function () { toast.remove(); }, 3600);
+  }
+
+  function openModal(modal, focusTarget) {
+    lastFocusedEl = document.activeElement;
+    modal.classList.add("is-open");
+    if (focusTarget) focusTarget.focus();
+  }
+
+  function closeModal(modal) {
+    modal.classList.remove("is-open");
+    if (lastFocusedEl && typeof lastFocusedEl.focus === "function") {
+      lastFocusedEl.focus();
+      lastFocusedEl = null;
+    }
+  }
+
+  function updateSourceLabel() {
+    var savedUrl = urlInput.value.trim();
+    var hasEnv = !!(window.AppConfig && window.AppConfig.hasEnvScriptUrl);
+    var label = savedUrl ? "Tersimpan di browser" : hasEnv ? "Bawaan server (.env)" : "Belum diatur";
+    document.getElementById("ticketSourceMode").textContent = label;
+  }
+
+  function fetchData(e) {
+    if (e) e.preventDefault();
+    var scriptUrl = urlInput.value.trim();
+    var hasEnv = !!(window.AppConfig && window.AppConfig.hasEnvScriptUrl);
+
+    if (!scriptUrl && !hasEnv) {
+      errorMessage.textContent = "Masukkan URL Google Apps Script terlebih dahulu sebelum memuat data.";
+      errorState.style.display = "block";
+      urlInput.focus();
+      return;
+    }
+
+    if (scriptUrl) localStorage.setItem("kp_script_url", scriptUrl);
+    updateSourceLabel();
+
+    errorState.style.display = "none";
+    emptyState.style.display = "none";
+    loadingState.style.display = "flex";
+    fetchBtn.disabled = true;
+    fetchBtn.textContent = "Memuat...";
+
+    fetch('{{ url_for("fetch_sheet_data") }}', {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-TOKEN": getCsrfToken()
+      },
+      body: JSON.stringify({ script_url: scriptUrl })
+    })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) throw new Error(body.message || "Gagal mengambil data dari Google Sheets.");
+          return body;
+        });
+      })
+      .then(function (data) {
+        loadingState.style.display = "none";
+        fetchBtn.disabled = false;
+        fetchBtn.textContent = "Muat Data";
+
+        if (!data.success) {
+          throw new Error(data.message || "Gagal memuat data.");
+        }
+
+        rawRows = Array.isArray(data.data) ? data.data : [];
+        currentSheetName = data.sheetName || "Sheet aktif";
+
+        if (rawRows.length === 0) {
+          statsSection.style.display = "none";
+          chartSection.style.display = "none";
+          topItemsSection.style.display = "none";
+          breakdownSection.style.display = "none";
+          emptyState.style.display = "grid";
+          showToast("Sheet berhasil dibaca, namun belum ada baris transaksi.", "info");
+          return;
+        }
+
+        processAndRender();
+        showToast("Berhasil memuat " + rawRows.length + " baris data.", "success");
+      })
+      .catch(function (err) {
+        loadingState.style.display = "none";
+        fetchBtn.disabled = false;
+        fetchBtn.textContent = "Muat Data";
+        errorMessage.textContent = err.message || "Terjadi kesalahan saat menghubungi server.";
+        errorState.style.display = "block";
+        showToast(err.message || "Gagal memuat data.", "error");
+      });
+  }
+
+  function processAndRender() {
+    var monthlyData = {};
+    var categoryTotals = { Groceries: 0, Jajan: 0 };
+    var categoryCounts = { Groceries: 0, Jajan: 0 };
+    var itemAgg = {};
+    var totalSpending = 0;
+
+    rawRows.forEach(function (row) {
+      var dateStr = row["Tanggal"] || row["tanggal"] || "";
+      var totalPrice = parseNumber(row["Total Harga (Rp)"] || row["total"] || row["Total"] || 0);
+      var itemName = row["Nama Barang"] || row["nama"] || row["Nama"] || "Tidak diketahui";
+      var qty = parseNumber(row["Jumlah (Qty)"] || row["qty"] || row["Qty"] || 1);
+      var unitPrice = parseNumber(row["Harga Satuan (Rp)"] || row["harga"] || row["Harga"] || 0);
+      var rawCat = row["Kategori"] || row["kategori"] || row["Category"] || row["category"] || "Groceries";
+      var cat = normalizeCategory(rawCat);
+      var notes = row["Catatan / Notes"] || row["notes"] || row["Notes"] || "";
+
+      var effectiveTotal = totalPrice > 0 ? totalPrice : qty * unitPrice;
+      totalSpending += effectiveTotal;
+      categoryTotals[cat] += effectiveTotal;
+      categoryCounts[cat] += 1;
+
+      var aggKey = itemName.trim().toLowerCase();
+      if (!itemAgg[aggKey]) {
+        itemAgg[aggKey] = { name: itemName.trim(), category: cat, total: 0, qty: 0 };
+      }
+      itemAgg[aggKey].total += effectiveTotal;
+      itemAgg[aggKey].qty += qty;
+
+      var monthKey = parseDateToMonthKey(dateStr);
+      if (monthKey) {
+        if (!monthlyData[monthKey]) {
+          monthlyData[monthKey] = { total: 0, groceries: 0, jajan: 0, count: 0, items: [] };
+        }
+        monthlyData[monthKey].total += effectiveTotal;
+        if (cat === "Jajan") monthlyData[monthKey].jajan += effectiveTotal;
+        else monthlyData[monthKey].groceries += effectiveTotal;
+        monthlyData[monthKey].count += 1;
+        monthlyData[monthKey].items.push({
+          name: itemName,
+          qty: qty,
+          unitPrice: unitPrice,
+          total: effectiveTotal,
+          category: cat,
+          notes: notes,
+          date: formatDate(dateStr)
+        });
+      }
+    });
+
+    var sortedKeys = Object.keys(monthlyData).sort();
+    var monthCount = sortedKeys.length;
+    var monthlyAvg = monthCount > 0 ? totalSpending / monthCount : 0;
+
+    var peakKey = null;
+    var peakVal = -1;
+    sortedKeys.forEach(function (k) {
+      if (monthlyData[k].total > peakVal) {
+        peakVal = monthlyData[k].total;
+        peakKey = k;
+      }
+    });
+
+    var gPct = totalSpending > 0 ? ((categoryTotals.Groceries / totalSpending) * 100).toFixed(1) : "0.0";
+    var jPct = totalSpending > 0 ? ((categoryTotals.Jajan / totalSpending) * 100).toFixed(1) : "0.0";
+
+    document.getElementById("statTotalSpending").textContent = formatRupiah(totalSpending);
+    document.getElementById("statSheetLabel").textContent = currentSheetName + " · " + rawRows.length.toLocaleString("id-ID") + " baris";
+    document.getElementById("statMonthlyAvg").textContent = formatRupiah(Math.round(monthlyAvg));
+    document.getElementById("statPeakBadge").textContent = peakKey ? ("Puncak: " + monthKeyToLabel(peakKey)) : "Puncak: -";
+    document.getElementById("statPeriodMeta").textContent = monthCount.toLocaleString("id-ID") + " bulan tercatat";
+
+    document.getElementById("statGroceriesTotal").textContent = formatRupiah(categoryTotals.Groceries);
+    document.getElementById("statGroceriesPct").textContent = gPct + "% dari total";
+    document.getElementById("statGroceriesCount").textContent = categoryCounts.Groceries.toLocaleString("id-ID") + " baris transaksi";
+
+    document.getElementById("statJajanTotal").textContent = formatRupiah(categoryTotals.Jajan);
+    document.getElementById("statJajanPct").textContent = jPct + "% dari total";
+    document.getElementById("statJajanCount").textContent = categoryCounts.Jajan.toLocaleString("id-ID") + " baris transaksi";
+
+    var splitBar = document.getElementById("analyticsSplitBar");
+    var splitG = document.getElementById("analyticsSplitG");
+    var splitJ = document.getElementById("analyticsSplitJ");
+    splitG.style.width = gPct + "%";
+    splitJ.style.width = jPct + "%";
+    splitG.classList.toggle("is-empty", categoryTotals.Groceries <= 0);
+    splitJ.classList.toggle("is-empty", categoryTotals.Jajan <= 0);
+    splitBar.classList.toggle("has-single", categoryTotals.Groceries <= 0 || categoryTotals.Jajan <= 0);
+
+    emptyState.style.display = "none";
+    statsSection.style.display = "block";
+    chartSection.style.display = "block";
+    topItemsSection.style.display = "block";
+    breakdownSection.style.display = "block";
+
+    renderMonthlyChart(monthlyData, sortedKeys, monthlyAvg);
+    renderCategoryChart(categoryTotals);
+    renderTopItems(itemAgg, totalSpending);
+    renderAccordions(monthlyData, sortedKeys, peakKey);
+  }
+
+  function renderTopItems(itemAgg, totalSpending) {
+    var listEl = document.getElementById("topItemsList");
+    listEl.innerHTML = "";
+    var ranked = Object.keys(itemAgg)
+      .map(function (k) { return itemAgg[k]; })
+      .sort(function (a, b) { return b.total - a.total; })
+      .slice(0, 5);
+
+    if (ranked.length === 0) {
+      topItemsSection.style.display = "none";
+      return;
+    }
+
+    var maxVal = ranked[0].total || 1;
+    ranked.forEach(function (it, idx) {
+      var barPct = Math.max(4, Math.round((it.total / maxVal) * 100));
+      var sharePct = totalSpending > 0 ? ((it.total / totalSpending) * 100).toFixed(1) : "0.0";
+      var cls = it.category === "Jajan" ? "is-jajan" : "is-groceries";
+      var row = document.createElement("div");
+      row.className = "rank-row";
+      row.innerHTML =
+        '<span class="rank-num">0' + (idx + 1) + "</span>" +
+        '<div class="rank-name"><strong>' + escapeHtml(it.name) + '</strong><span class="rank-meta"><span class="cat-tag ' + cls + '" style="padding:1px 8px;font-size:11px;margin-right:6px;">' + escapeHtml(it.category) + "</span>" + it.qty + " unit dibeli</span></div>" +
+        '<div class="rank-bar-track" aria-hidden="true"><div class="rank-bar-fill ' + cls + '" style="width:' + barPct + '%;"></div></div>' +
+        '<div class="rank-amount"><strong>' + formatRupiah(it.total) + "</strong><span>" + sharePct + "% dari total</span></div>";
+      listEl.appendChild(row);
+    });
+  }
+
+  function renderMonthlyChart(monthlyData, sortedKeys, avgMonthly) {
+    if (typeof Chart === "undefined") return;
+    var ctx = document.getElementById("monthlyChart").getContext("2d");
+    if (monthlyChartInstance) monthlyChartInstance.destroy();
+
+    var peakIndex = 0;
+    var peakTotal = -1;
+    sortedKeys.forEach(function (k, i) {
+      if (monthlyData[k].total > peakTotal) {
+        peakTotal = monthlyData[k].total;
+        peakIndex = i;
+      }
+    });
+
+    var avgLinePlugin = {
+      id: "kpAvgLine",
+      afterDatasetsDraw: function (chart) {
+        var c = chart.ctx;
+        var yScale = chart.scales.y;
+        var xScale = chart.scales.x;
+
+        if (avgMonthly && avgMonthly > 0 && sortedKeys.length >= 2) {
+          var y = yScale.getPixelForValue(avgMonthly);
+          c.save();
+          c.beginPath();
+          c.setLineDash([6, 5]);
+          c.strokeStyle = "#D4941A";
+          c.lineWidth = 2;
+          c.moveTo(xScale.left, y);
+          c.lineTo(xScale.right, y);
+          c.stroke();
+          c.setLineDash([]);
+
+          var text = "Rata-rata " + formatCompactRupiah(avgMonthly);
+          c.font = "600 11px 'Geist Mono', monospace";
+          var textW = c.measureText(text).width;
+          var padX = 8;
+          var pillW = textW + padX * 2;
+          var pillH = 22;
+
+          var mid = Math.floor(sortedKeys.length / 2);
+          var leftSum = 0;
+          var rightSum = 0;
+          sortedKeys.forEach(function (k, i) {
+            if (i < mid) leftSum += monthlyData[k].total;
+            else rightSum += monthlyData[k].total;
+          });
+          var pillX = (leftSum / Math.max(1, mid) <= rightSum / Math.max(1, sortedKeys.length - mid))
+            ? xScale.left + 8
+            : xScale.right - pillW - 8;
+          var pillY = Math.max(chart.chartArea.top + 2, y - pillH - 6);
+
+          c.fillStyle = "#FBF1DC";
+          c.strokeStyle = "#D4941A";
+          c.lineWidth = 1;
+          c.beginPath();
+          if (c.roundRect) c.roundRect(pillX, pillY, pillW, pillH, 999);
+          else c.rect(pillX, pillY, pillW, pillH);
+          c.fill();
+          c.stroke();
+
+          c.fillStyle = "#8A5500";
+          c.textAlign = "left";
+          c.textBaseline = "middle";
+          c.fillText(text, pillX + padX, pillY + pillH / 2 + 0.5);
+          c.restore();
+        }
+
+        if (sortedKeys.length >= 2 && peakTotal > 0) {
+          var meta = chart.getDatasetMeta(1).hidden ? chart.getDatasetMeta(0) : chart.getDatasetMeta(1);
+          var barEl = meta.data[peakIndex] || chart.getDatasetMeta(0).data[peakIndex];
+          if (barEl) {
+            var px = barEl.x;
+            var py = yScale.getPixelForValue(peakTotal);
+            c.save();
+            c.font = "600 11px 'Geist Mono', monospace";
+            c.fillStyle = "#18324C";
+            c.textAlign = "center";
+            c.textBaseline = "bottom";
+            c.fillText(formatCompactRupiah(peakTotal), px, Math.max(chart.chartArea.top + 12, py - 6));
+            c.restore();
+          }
+        }
+      }
+    };
+
+    monthlyChartInstance = new Chart(ctx, {
+      type: "bar",
+      data: {
+        labels: sortedKeys.map(monthKeyToShortLabel),
+        datasets: [
+          {
+            label: "Groceries",
+            data: sortedKeys.map(function (k) { return monthlyData[k].groceries; }),
+            backgroundColor: "#1D5F8A",
+            hoverBackgroundColor: "#164A6D",
+            borderRadius: function (context) {
+              var k = sortedKeys[context.dataIndex];
+              return (monthlyData[k] && monthlyData[k].jajan > 0)
+                ? { bottomLeft: 4, bottomRight: 4, topLeft: 0, topRight: 0 }
+                : { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 };
+            },
+            borderSkipped: false,
+            maxBarThickness: 56
+          },
+          {
+            label: "Jajan",
+            data: sortedKeys.map(function (k) { return monthlyData[k].jajan; }),
+            backgroundColor: "#C2412D",
+            hoverBackgroundColor: "#A63423",
+            borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
+            borderSkipped: false,
+            maxBarThickness: 56
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        layout: {
+          padding: { top: 8, right: 6, left: 0, bottom: 0 }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            mode: "index",
+            intersect: false,
+            backgroundColor: "#18324C",
+            titleColor: "#FBF8F2",
+            bodyColor: "#FBF8F2",
+            footerColor: "#E9A07F",
+            cornerRadius: 8,
+            padding: 12,
+            titleFont: { family: "Archivo, sans-serif", size: 13, weight: "700" },
+            bodyFont: { family: "Geist Mono, monospace", size: 12 },
+            footerFont: { family: "Geist Mono, monospace", size: 12, weight: "700" },
+            callbacks: {
+              title: function (items) {
+                var idx = items[0] ? items[0].dataIndex : 0;
+                return monthKeyToLabel(sortedKeys[idx]);
+              },
+              label: function (c) { return " " + c.dataset.label + ": " + formatRupiah(c.parsed.y); },
+              footer: function (items) {
+                var sum = items.reduce(function (a, b) { return a + b.parsed.y; }, 0);
+                return "Total: " + formatRupiah(sum);
+              }
+            }
+          }
+        },
+        scales: {
+          y: {
+            stacked: true,
+            beginAtZero: true,
+            grace: "14%",
+            border: { display: false, dash: [4, 4] },
+            grid: { color: "rgba(24, 50, 76, 0.10)" },
+            ticks: {
+              padding: 8,
+              color: "#4D5F70",
+              font: { family: "Geist Mono, monospace", size: 11 },
+              callback: function (v) { return formatCompactRupiah(v); }
+            }
+          },
+          x: {
+            stacked: true,
+            border: { color: "rgba(24, 50, 76, 0.24)" },
+            grid: { display: false },
+            ticks: {
+              maxRotation: 0,
+              minRotation: 0,
+              autoSkip: true,
+              padding: 8,
+              color: "#18324C",
+              font: { family: "Archivo, sans-serif", size: 12, weight: "600" }
+            }
+          }
+        }
+      },
+      plugins: [avgLinePlugin]
+    });
+  }
+
+  function renderCategoryChart(catTotals) {
+    var legendEl = document.getElementById("categoryBreakdownLegend");
+    legendEl.innerHTML = "";
+    var totalAll = catTotals.Groceries + catTotals.Jajan;
+
+    ["Groceries", "Jajan"].forEach(function (cat) {
+      var val = catTotals[cat];
+      var pct = totalAll > 0 ? ((val / totalAll) * 100).toFixed(1) : "0.0";
+      var color = cat === "Groceries" ? "#1D5F8A" : "#C2412D";
+      var row = document.createElement("div");
+      row.className = "donut-legend-item";
+      row.innerHTML =
+        '<span class="legend-label"><span class="legend-swatch" style="background:' + color + '"></span>' + cat + "</span>" +
+        '<span class="legend-val">' + pct + "% · " + formatCompactRupiah(val) + "</span>";
+      row.title = cat + ": " + formatRupiah(val);
+      legendEl.appendChild(row);
+    });
+
+    if (typeof Chart === "undefined") return;
+    var ctx = document.getElementById("categoryBreakdownChart").getContext("2d");
+    if (categoryChartInstance) categoryChartInstance.destroy();
+
+    var activeCats = ["Groceries", "Jajan"].filter(function (c) { return catTotals[c] > 0; });
+    var activeData = activeCats.map(function (c) { return catTotals[c]; });
+    var activeColors = activeCats.map(function (c) { return c === "Groceries" ? "#1D5F8A" : "#C2412D"; });
+    var dominantCat = catTotals.Groceries >= catTotals.Jajan ? "Groceries" : "Jajan";
+    var dominantPct = totalAll > 0 ? Math.round((catTotals[dominantCat] / totalAll) * 100) : 0;
+
+    var centerTextPlugin = {
+      id: "kpDonutCenter",
+      afterDraw: function (chart) {
+        var area = chart.chartArea;
+        if (!area) return;
+        var cx = (area.left + area.right) / 2;
+        var cy = (area.top + area.bottom) / 2;
+        var c = chart.ctx;
+        c.save();
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillStyle = "#18324C";
+        c.font = "700 24px 'Archivo', sans-serif";
+        c.fillText(dominantPct + "%", cx, cy - 10);
+        c.fillStyle = dominantCat === "Groceries" ? "#1D5F8A" : "#B33622";
+        c.font = "600 11px 'Geist Mono', monospace";
+        c.fillText(dominantCat.toUpperCase(), cx, cy + 12);
+        c.restore();
+      }
+    };
+
+    categoryChartInstance = new Chart(ctx, {
+      type: "doughnut",
+      data: {
+        labels: activeCats,
+        datasets: [{
+          data: activeData,
+          backgroundColor: activeColors,
+          borderColor: "#F7F2E9",
+          borderWidth: activeCats.length > 1 ? 2 : 0,
+          hoverOffset: 4
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "66%",
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: "#18324C",
+            titleColor: "#FBF8F2",
+            bodyColor: "#FBF8F2",
+            cornerRadius: 8,
+            padding: 12,
+            callbacks: {
+              label: function (c) {
+                var pct = totalAll > 0 ? ((c.parsed / totalAll) * 100).toFixed(1) : "0.0";
+                return " " + c.label + ": " + formatRupiah(c.parsed) + " (" + pct + "%)";
+              }
+            }
+          }
+        }
+      },
+      plugins: [centerTextPlugin]
+    });
+  }
+
+  function renderAccordions(monthlyData, sortedKeys, peakKey) {
+    var query = searchInput.value.trim().toLowerCase();
+    var catFilter = categorySelect.value;
+    accordionContainer.innerHTML = "";
+    var totalMatchedRows = 0;
+
+    sortedKeys.forEach(function (key, index) {
+      var month = monthlyData[key];
+      var filteredItems = month.items.filter(function (item) {
+        var catOk = catFilter === "all" || item.category === catFilter;
+        var textOk = !query || item.name.toLowerCase().indexOf(query) !== -1 || item.notes.toLowerCase().indexOf(query) !== -1;
+        return catOk && textOk;
+      });
+
+      if (filteredItems.length === 0) return;
+      totalMatchedRows += filteredItems.length;
+
+      var monthSum = filteredItems.reduce(function (acc, it) { return acc + it.total; }, 0);
+      var monthQty = filteredItems.reduce(function (acc, it) { return acc + it.qty; }, 0);
+      var monthG = filteredItems.reduce(function (acc, it) { return acc + (it.category === "Groceries" ? it.total : 0); }, 0);
+      var monthJ = filteredItems.reduce(function (acc, it) { return acc + (it.category === "Jajan" ? it.total : 0); }, 0);
+      var monthGPct = monthSum > 0 ? ((monthG / monthSum) * 100).toFixed(1) : "0.0";
+      var monthJPct = monthSum > 0 ? ((monthJ / monthSum) * 100).toFixed(1) : "0.0";
+
+      var label = monthKeyToLabel(key);
+      var abbr = MONTH_NAMES_ID[parseInt(key.split("-")[1], 10) - 1].slice(0, 3).toUpperCase() + " " + key.split("-")[0].slice(2);
+      var isOpen = index === sortedKeys.length - 1 || Boolean(query || catFilter !== "all");
+      var isPeak = !query && catFilter === "all" && peakKey && key === peakKey && sortedKeys.length > 1;
+
+      var trendText = "";
+      var trendClass = "accordion-trend";
+      if (index > 0 && !query && catFilter === "all") {
+        var prevTotal = monthlyData[sortedKeys[index - 1]].total;
+        var diff = month.total - prevTotal;
+        var pctDelta = prevTotal > 0 ? " (" + (diff > 0 ? "+" : "") + ((diff / prevTotal) * 100).toFixed(1) + "%)" : "";
+        if (diff > 0) {
+          trendText = "↑ Naik " + formatRupiah(diff) + pctDelta;
+          trendClass += " is-up";
+        } else if (diff < 0) {
+          trendText = "↓ Turun " + formatRupiah(Math.abs(diff)) + pctDelta;
+          trendClass += " is-down";
+        } else {
+          trendText = "= Sama";
+        }
+      }
+
+      var itemEl = document.createElement("div");
+      itemEl.className = "accordion-item";
+
+      var panelId = "month-panel-" + key;
+      var rowsHtml = filteredItems.map(function (it) {
+        var tagCls = it.category === "Jajan" ? "is-jajan" : "is-groceries";
+        return "<tr>" +
+          '<td class="mono-num" style="white-space:nowrap;font-size:13px;color:var(--mute);">' + escapeHtml(it.date) + "</td>" +
+          '<td style="font-weight:600;">' + escapeHtml(it.name) + "</td>" +
+          '<td class="is-center mono-num">' + it.qty + "</td>" +
+          '<td class="is-num mono-num" style="color:var(--mute);white-space:nowrap;">' + formatRupiah(it.unitPrice) + "</td>" +
+          '<td class="is-num mono-num" style="font-weight:600;white-space:nowrap;">' + formatRupiah(it.total) + "</td>" +
+          '<td><span class="cat-tag ' + tagCls + '">' + escapeHtml(it.category) + "</span></td>" +
+          '<td style="font-size:13px;color:var(--mute);">' + escapeHtml(it.notes) + "</td>" +
+          "</tr>";
+      }).join("");
+
+      itemEl.innerHTML =
+        '<button type="button" class="accordion-trigger" aria-expanded="' + (isOpen ? "true" : "false") + '" aria-controls="' + panelId + '">' +
+        '<span class="accordion-code">' + abbr + "</span>" +
+        '<span><span class="accordion-title">' + label + (isPeak ? '<span class="accordion-peak">Puncak</span>' : "") + '</span>' +
+        '<span class="accordion-count">' + filteredItems.length + " baris · Groceries " + monthGPct + "% · Jajan " + monthJPct + "%</span>" +
+        '<span class="split-bar is-mini" aria-hidden="true"><span class="split-seg is-groceries" style="width:' + monthGPct + '%;"></span><span class="split-seg is-jajan" style="width:' + monthJPct + '%;"></span></span></span>' +
+        '<span class="accordion-total">' + formatRupiah(monthSum) + (trendText ? '<br><span class="' + trendClass + '">' + trendText + "</span>" : "") + "</span>" +
+        '<svg class="icon accordion-chevron" aria-hidden="true"><use href="#kp-chevron"/></svg>' +
+        "</button>" +
+        '<div class="accordion-panel' + (isOpen ? " is-open" : "") + '" id="' + panelId + '">' +
+        '<div class="table-scroll"><table class="ledger-table"><thead><tr>' +
+        '<th scope="col">Tanggal</th><th scope="col">Nama Barang</th><th scope="col" class="is-center">Qty</th>' +
+        '<th scope="col" class="is-num">Harga</th><th scope="col" class="is-num">Total</th><th scope="col">Kategori</th><th scope="col">Catatan</th>' +
+        "</tr></thead><tbody>" + rowsHtml + "</tbody>" +
+        '<tfoot><tr><td colspan="2">Subtotal ' + label + '</td><td class="is-center">' + monthQty + '</td><td class="is-num" style="color:var(--mute-paper);font-weight:400;">-</td><td class="is-num">' + formatRupiah(monthSum) + '</td><td colspan="2" style="font-family:var(--sans);font-size:12px;font-weight:600;color:var(--mute-paper);"><span style="color:var(--data-groceries);">Groceries ' + formatRupiah(monthG) + '</span> · <span style="color:var(--data-jajan);">Jajan ' + formatRupiah(monthJ) + '</span></td></tr></tfoot>' +
+        "</table></div></div>";
+
+      accordionContainer.appendChild(itemEl);
+    });
+
+    if (totalMatchedRows === 0) {
+      accordionContainer.innerHTML = '<div style="padding:32px 0;color:var(--mute);font-size:15px;">Tidak ada transaksi yang cocok dengan pencarian atau filter kategori saat ini.</div>';
+      filterNote.textContent = "0 baris cocok";
+    } else if (query || catFilter !== "all") {
+      filterNote.textContent = totalMatchedRows + " baris cocok";
+    } else {
+      filterNote.textContent = "";
+    }
+  }
+
+  function applyFilters() {
+    if (rawRows.length === 0) return;
+    var monthlyData = {};
+    rawRows.forEach(function (row) {
+      var dateStr = row["Tanggal"] || row["tanggal"] || "";
+      var monthKey = parseDateToMonthKey(dateStr);
+      if (!monthKey) return;
+      var totalPrice = parseNumber(row["Total Harga (Rp)"] || row["total"] || row["Total"] || 0);
+      var qty = parseNumber(row["Jumlah (Qty)"] || row["qty"] || row["Qty"] || 1);
+      var unitPrice = parseNumber(row["Harga Satuan (Rp)"] || row["harga"] || row["Harga"] || 0);
+      var effectiveTotal = totalPrice > 0 ? totalPrice : qty * unitPrice;
+      var rawCat = row["Kategori"] || row["kategori"] || row["Category"] || row["category"] || "Groceries";
+      var cat = normalizeCategory(rawCat);
+      if (!monthlyData[monthKey]) monthlyData[monthKey] = { total: 0, groceries: 0, jajan: 0, count: 0, items: [] };
+      monthlyData[monthKey].total += effectiveTotal;
+      if (cat === "Jajan") monthlyData[monthKey].jajan += effectiveTotal;
+      else monthlyData[monthKey].groceries += effectiveTotal;
+      monthlyData[monthKey].count += 1;
+      monthlyData[monthKey].items.push({
+        name: row["Nama Barang"] || row["nama"] || row["Nama"] || "Tidak diketahui",
+        qty: qty,
+        unitPrice: unitPrice,
+        total: effectiveTotal,
+        category: cat,
+        notes: row["Catatan / Notes"] || row["notes"] || row["Notes"] || "",
+        date: formatDate(dateStr)
+      });
+    });
+    var keys = Object.keys(monthlyData).sort();
+    var peakKey = null;
+    var peakVal = -1;
+    keys.forEach(function (k) {
+      if (monthlyData[k].total > peakVal) { peakVal = monthlyData[k].total; peakKey = k; }
+    });
+    renderAccordions(monthlyData, keys, peakKey);
+  }
+
+  function setAllAccordions(open) {
+    accordionContainer.querySelectorAll(".accordion-trigger").forEach(function (btn) {
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      var panel = document.getElementById(btn.getAttribute("aria-controls"));
+      if (panel) panel.classList.toggle("is-open", open);
+    });
+  }
+
+  function copySetupCode() {
+    var rawText = document.getElementById("setupScriptCode").innerText;
+    var btn = document.getElementById("btnCopyCode");
+    var original = btn.innerHTML;
+
+    function done() {
+      btn.textContent = "Kode Tersalin";
+      showToast("Kode doGet() disalin ke clipboard.", "success");
+      setTimeout(function () { btn.innerHTML = original; }, 2000);
+    }
+
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(rawText).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
+
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = rawText;
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        if (document.execCommand("copy")) done();
+        else showToast("Gagal menyalin kode. Salin secara manual.", "error");
+      } catch (e) {
+        showToast("Gagal menyalin kode. Salin secara manual.", "error");
+      } finally {
+        ta.remove();
+      }
+    }
+  }
+
+  /* Event bindings */
+  document.getElementById("fetchForm").addEventListener("submit", fetchData);
+  accordionContainer.addEventListener("click", function (e) {
+    var btn = e.target.closest(".accordion-trigger");
+    if (!btn) return;
+    var expanded = btn.getAttribute("aria-expanded") === "true";
+    btn.setAttribute("aria-expanded", expanded ? "false" : "true");
+    var panel = document.getElementById(btn.getAttribute("aria-controls"));
+    if (panel) panel.classList.toggle("is-open", !expanded);
+  });
+
+  document.getElementById("btnExpandAll").addEventListener("click", function () { setAllAccordions(true); });
+  document.getElementById("btnCollapseAll").addEventListener("click", function () { setAllAccordions(false); });
+  searchInput.addEventListener("input", applyFilters);
+  categorySelect.addEventListener("change", applyFilters);
+
+  ["btnOpenSetup", "btnOpenSetupBlue", "btnNavSetup", "btnFooterSetup"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener("click", function () { openModal(setupModal, document.getElementById("btnCloseSetup")); });
+  });
+  document.getElementById("btnCloseSetup").addEventListener("click", function () { closeModal(setupModal); });
+  document.getElementById("btnDoneSetup").addEventListener("click", function () { closeModal(setupModal); });
+  document.getElementById("btnCopyCode").addEventListener("click", copySetupCode);
+  setupModal.addEventListener("click", function (e) { if (e.target === setupModal) closeModal(setupModal); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && setupModal.classList.contains("is-open")) closeModal(setupModal);
+  });
+
+  /* Init */
+  var savedUrl = localStorage.getItem("kp_script_url") || "";
+  urlInput.value = savedUrl;
+  if (window.AppConfig && window.AppConfig.hasEnvScriptUrl) {
+    urlInput.placeholder = "Terkonfigurasi di server (.env) - isi untuk menimpa";
+  }
+  updateSourceLabel();
+})();
+</script>
+{% endblock %}
