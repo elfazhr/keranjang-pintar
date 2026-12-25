@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#EFE9DF">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}KeranjangPintar: Pemindai Struk Belanja{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  {% block head_extra %}{% endblock %}
+</head>
+<body style="margin:0;background:#EFE9DF;">
+<div class="kp">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="kp-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></symbol>
+    <symbol id="kp-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="14" r="3.5"/></symbol>
+    <symbol id="kp-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V7M17 16v-3"/></symbol>
+    <symbol id="kp-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6M9 16h3"/></symbol>
+    <symbol id="kp-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    <symbol id="kp-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></symbol>
+    <symbol id="kp-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="kp-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="kp-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="kp-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  </svg>
+
+  <a class="skip-link" href="#main">Langsung ke konten utama</a>
+
+  <header class="site-header">
+    <nav class="nav-inner" aria-label="Navigasi utama">
+      <a class="brand-mark" href="{{ url_for('index') }}">Keranjang<span>Pintar</span></a>
+      <div class="nav-links">
+        <a class="nav-link" href="{{ url_for('index') }}" {% if active_page == 'dashboard' %}aria-current="page"{% endif %}>
+          <svg class="icon" aria-hidden="true"><use href="#kp-receipt"/></svg>
+          <span class="nav-label">Pindai Struk</span>
+        </a>
+        <a class="nav-link" href="{{ url_for('analytics') }}" {% if active_page == 'analytics' %}aria-current="page"{% endif %}>
+          <svg class="icon" aria-hidden="true"><use href="#kp-chart"/></svg>
+          <span class="nav-label">Pengeluaran</span>
+        </a>
+        {% block nav_actions %}{% endblock %}
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>KeranjangPintar</span>
+      <div class="footer-links">
+        <a href="{{ url_for('index') }}">Pindai Struk</a>
+        <a href="{{ url_for('analytics') }}">Pengeluaran</a>
+        {% block footer_links %}{% endblock %}
+      </div>
+    </div>
+  </footer>
+
+  {% block modals %}{% endblock %}
+
+  <div id="toastContainer" class="toast-stack" role="status" aria-live="polite"></div>
+</div>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

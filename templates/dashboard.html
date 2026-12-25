@@ -1,0 +1,890 @@
+{% extends "base.html" %}
+{% set active_page = 'dashboard' %}
+
+{% block title %}KeranjangPintar: Pemindai Struk Belanja{% endblock %}
+
+{% block head_extra %}
+<script>
+  window.AppConfig = {
+    hasEnvGeminiKey: {{ 'true' if has_env_gemini_key else 'false' }},
+    hasEnvScriptUrl: {{ 'true' if has_env_script_url else 'false' }}
+  };
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block nav_actions %}
+<button type="button" class="nav-link" id="btnOpenSettings" aria-label="Buka pengaturan API dan Spreadsheet" style="background:transparent;border:1px solid var(--line-strong);">
+  <svg class="icon" aria-hidden="true"><use href="#kp-settings"/></svg>
+  <span class="nav-label">Pengaturan</span>
+</button>
+{% endblock %}
+
+{% block content %}
+<div class="wrap">
+  <div id="demoWarning" class="notice-strip" role="note" style="display:none;">
+    <div>
+      <strong>Mode Demo aktif.</strong>
+      Belum ada Gemini API Key di browser atau server. Hasil pemindaian menampilkan 4 item contoh agar Anda bisa menguji alur kerja sebelum memasang API Key.
+    </div>
+    <button type="button" class="btn-line" id="btnDemoOpenSettings">Isi API Key</button>
+  </div>
+</div>
+
+<section class="scanner-hero wrap" aria-labelledby="page-title">
+  <div class="hero-head">
+    <div>
+      <h1 class="h1" id="page-title">Catat struk belanja<br>tanpa ketik satu per satu.</h1>
+      <p class="lede">Unggah foto struk atau ambil langsung dari kamera ponsel. Periksa daftar barang, sesuaikan kategori Groceries atau Jajan, lalu kirim ke Google Sheets Anda.</p>
+    </div>
+    <div class="hero-meta">
+      <span id="metaGeminiState">Gemini: memeriksa</span>
+      <span id="metaSheetState">Sheets: memeriksa</span>
+    </div>
+  </div>
+
+  <div class="scanner-stage">
+    <div>
+      <div class="arch-frame" id="uploadFrame">
+        <button type="button" class="arch-remove" id="btnRemoveImage" aria-label="Hapus foto struk">
+          <svg class="icon" aria-hidden="true"><use href="#kp-close"/></svg>
+        </button>
+
+        <div class="arch-placeholder" id="placeholderView">
+          <div class="arch-icon" aria-hidden="true">
+            <svg class="icon"><use href="#kp-upload"/></svg>
+          </div>
+          <p style="font-weight:650;font-size:18px;letter-spacing:-0.015em;">Pilih foto struk belanja</p>
+          <p style="font-size:14px;color:var(--mute);">Format JPG, PNG, WebP, atau HEIC. Ukuran maksimal 10 MB. Tarik file ke area ini pada desktop.</p>
+          <div class="arch-actions">
+            <button type="button" class="btn" id="btnPickFile">
+              <svg class="icon" aria-hidden="true"><use href="#kp-upload"/></svg>
+              Pilih dari Galeri
+            </button>
+            <button type="button" class="btn-line" id="btnPickCamera">
+              <svg class="icon" aria-hidden="true"><use href="#kp-camera"/></svg>
+              Ambil Foto
+            </button>
+          </div>
+        </div>
+
+        <img id="receiptPreview" class="arch-preview" width="640" height="800" alt="Pratinjau foto struk belanja yang siap dipindai">
+
+        <div class="scan-overlay" id="scanOverlay" role="status" aria-live="polite">
+          <div class="spinner" aria-hidden="true"></div>
+          <p style="font-weight:650;font-size:16px;">Membaca baris item pada struk</p>
+          <p style="font-size:14px;color:var(--mute);">Tunggu sebentar hingga daftar barang muncul di tabel bawah.</p>
+        </div>
+
+        <input type="file" id="fileInput" accept="image/*" class="sr" aria-label="Pilih file gambar struk">
+        <input type="file" id="cameraInput" accept="image/*" capture="environment" class="sr" aria-label="Ambil foto struk dengan kamera">
+      </div>
+
+      <div class="arch-footer">
+        <span class="arch-hint" id="selectedFileLabel">Belum ada file dipilih</span>
+        <button type="button" class="btn btn-terra" id="btnScan" disabled>Baca Isi Struk</button>
+      </div>
+    </div>
+
+    <aside class="receipt-card" aria-label="Ringkasan belanja sementara">
+      <div class="receipt-top">
+        <div>
+          <p class="eyebrow">Ringkasan Struk</p>
+          <p class="receipt-title">Draf Saat Ini</p>
+        </div>
+        <p class="stamp" id="receiptStamp">DRAF<br>IDR</p>
+      </div>
+
+      <dl class="receipt-totals">
+        <div class="receipt-total-row">
+          <dt>Total Belanja</dt>
+          <dd id="totalSpentText">Rp0</dd>
+        </div>
+        <div class="receipt-total-row is-minor">
+          <dt>Jumlah Unit</dt>
+          <dd id="totalItemsText">0 unit</dd>
+        </div>
+      </dl>
+
+      <div class="receipt-chart-area">
+        <p class="eyebrow" style="margin-bottom:10px;">Proporsi Groceries dan Jajan</p>
+        <div class="split-bar" id="receiptSplitBar" role="img" aria-label="Perbandingan proporsi Groceries dan Jajan" style="margin-bottom:14px;">
+          <div class="split-seg is-groceries" id="splitGroceries" style="width:0%;"></div>
+          <div class="split-seg is-jajan" id="splitJajan" style="width:0%;"></div>
+        </div>
+        <div class="receipt-chart-wrap" id="categoryChartWrap">
+          <div class="receipt-chart-box">
+            <canvas id="categoryChart" width="120" height="120" aria-label="Diagram proporsi Groceries dan Jajan"></canvas>
+          </div>
+          <div class="legend-list" id="categoryLegend"></div>
+        </div>
+        <p class="receipt-chart-empty" id="categoryChartEmpty">Grafik muncul setelah ada barang dengan harga di atas Rp0 pada daftar di bawah.</p>
+      </div>
+
+      <div class="receipt-foot">
+        <span id="receiptModeFoot">Status: menunggu</span>
+        <span>Groceries / Jajan</span>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<section class="ledger-section" id="ledger" aria-labelledby="ledger-title">
+  <div class="wrap">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Daftar Barang</p>
+        <h2 class="h2" id="ledger-title">Periksa sebelum dikirim.</h2>
+      </div>
+      <div class="section-actions">
+        <button type="button" class="btn-line" id="btnAddRow">
+          <svg class="icon" aria-hidden="true"><use href="#kp-plus"/></svg>
+          Tambah Baris
+        </button>
+      </div>
+    </div>
+
+    <div class="table-scroll">
+      <table class="ledger-table">
+        <thead>
+          <tr>
+            <th scope="col" style="min-width:200px;">Nama Barang</th>
+            <th scope="col" class="is-center" style="width:86px;">Qty</th>
+            <th scope="col" class="is-num" style="width:130px;">Harga (Rp)</th>
+            <th scope="col" class="is-num" style="width:132px;">Subtotal</th>
+            <th scope="col" style="width:136px;">Kategori</th>
+            <th scope="col" style="min-width:150px;">Catatan</th>
+            <th scope="col" class="is-center" style="width:60px;">Hapus</th>
+          </tr>
+        </thead>
+        <tbody id="itemsTableBody">
+          <tr id="emptyStateRow">
+            <td colspan="7" class="empty-cell">
+              <strong>Belum ada barang pada draf.</strong>
+              Pindai foto struk di atas atau tekan Tambah Baris untuk mencatat secara manual.
+            </td>
+          </tr>
+        </tbody>
+        <tfoot id="itemsTableFoot" style="display:none;">
+          <tr>
+            <td>Total Draf</td>
+            <td class="is-center" id="footTotalQty">0</td>
+            <td class="is-num" style="color:var(--mute-paper);font-weight:400;">-</td>
+            <td class="is-num" id="footTotalSpent">Rp0</td>
+            <td colspan="3" id="footCategorySummary" style="font-family:var(--sans);font-size:13px;font-weight:600;color:var(--mute-paper);"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    <div class="send-bar">
+      <p class="send-target">
+        Tujuan Google Sheets: <strong id="targetSheetUrlText">Belum diatur</strong>
+      </p>
+      <div class="section-actions">
+        <button type="button" class="btn-line" id="btnOpenSetup">Panduan Apps Script</button>
+        <button type="button" class="btn" id="btnSendToSpreadsheet" disabled>Kirim ke Google Sheets</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="on-blue" aria-labelledby="pipeline-title">
+  <div class="wrap blue-grid">
+    <div class="blue-copy">
+      <p class="eyebrow">Alur Penyimpanan</p>
+      <h2 class="h2" id="pipeline-title">Data masuk langsung ke spreadsheet milik Anda.</h2>
+      <p class="body-blue">Aplikasi ini tidak menyimpan daftar belanja Anda di database server. Server Flask hanya meneruskan gambar ke Gemini API dan mengirim baris yang sudah Anda setujui ke URL Google Apps Script milik Anda.</p>
+      <div class="blue-actions">
+        <button type="button" class="btn btn-on-blue" id="btnOpenSetupBlue">Salin Kode Apps Script</button>
+        <a class="btn btn-line btn-line-blue" href="{{ url_for('analytics') }}">Buka Halaman Pengeluaran</a>
+      </div>
+    </div>
+
+    <div class="ticket" aria-label="Ringkasan alur data dari foto ke spreadsheet">
+      <div class="ticket-main">
+        <div class="ticket-flow">
+          <div class="ticket-node">
+            <span class="ticket-code">STRUK</span>
+            <span class="ticket-label">Foto / Kamera</span>
+          </div>
+          <span class="ticket-dash" aria-hidden="true"></span>
+          <div class="ticket-node" style="text-align:right;">
+            <span class="ticket-code">SHEET</span>
+            <span class="ticket-label">Google Sheets</span>
+          </div>
+        </div>
+        <dl class="ticket-meta">
+          <dt>Gemini API</dt>
+          <dt>Apps Script</dt>
+          <dd id="ticketGeminiStatus">Belum diisi</dd>
+          <dd id="ticketSheetStatus">Belum diisi</dd>
+        </dl>
+      </div>
+      <p class="ticket-stub">
+        <b>7</b>
+        <small>Kolom<br>otomatis</small>
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block footer_links %}
+<button type="button" id="btnFooterSettings" style="background:none;border:0;padding:0;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;">Pengaturan</button>
+{% endblock %}
+
+{% block modals %}
+<div class="modal-backdrop" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+  <div class="modal-panel is-narrow">
+    <div class="modal-head">
+      <h2 class="h3" id="settingsModalTitle">Pengaturan Koneksi</h2>
+      <button type="button" class="btn-line btn-icon" id="btnCloseSettings" aria-label="Tutup pengaturan">
+        <svg class="icon" aria-hidden="true"><use href="#kp-close"/></svg>
+      </button>
+    </div>
+    <form id="settingsForm">
+      <div class="modal-body">
+        <div class="field">
+          <label for="inputGeminiKey">Gemini API Key</label>
+          <input type="password" id="inputGeminiKey" class="text-input" placeholder="AIzaSy... (opsional jika sudah di server)" autocomplete="off">
+          <p class="field-hint">Disimpan di localStorage browser ini saja. Dapatkan kunci di <a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.</p>
+        </div>
+        <div class="field">
+          <label for="inputScriptUrl">Google Apps Script Web App URL</label>
+          <input type="url" id="inputScriptUrl" class="text-input" placeholder="https://script.google.com/macros/s/.../exec">
+          <p class="field-hint">Gunakan URL deployment terbaru dari menu Extensions &gt; Apps Script di Google Sheets.</p>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-line" id="btnCancelSettings">Batal</button>
+        <button type="submit" class="btn">Simpan Pengaturan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="setupModal" role="dialog" aria-modal="true" aria-labelledby="setupModalTitle">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2 class="h3" id="setupModalTitle">Panduan Setup Google Sheets</h2>
+      <button type="button" class="btn-line btn-icon" id="btnCloseSetup" aria-label="Tutup panduan">
+        <svg class="icon" aria-hidden="true"><use href="#kp-close"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <ol class="setup-steps">
+        <li><span class="num">01</span><span>Buat spreadsheet baru di <a href="https://sheets.google.com" target="_blank" rel="noopener noreferrer" style="color:var(--terra-text);text-decoration:underline;">Google Sheets</a>.</span></li>
+        <li><span class="num">02</span><span>Buka menu <strong>Extensions &gt; Apps Script</strong>, lalu hapus kode bawaan.</span></li>
+        <li><span class="num">03</span><span>Tempel kode <code>doPost()</code> berikut untuk menerima baris barang dan kolom Kategori (Groceries atau Jajan).</span></li>
+      </ol>
+
+      <div class="code-panel">
+        <div class="code-bar">
+          <span>Code.gs: doPost()</span>
+          <button type="button" class="btn btn-on-blue" id="btnCopyCode" style="min-height:44px;padding:8px 16px;font-size:13px;">
+            <svg class="icon" aria-hidden="true"><use href="#kp-copy"/></svg>
+            Salin Kode
+          </button>
+        </div>
+        <div class="code-scroll">
+          <pre id="setupScriptCode">function doPost(e) {
+  try {
+    var data = JSON.parse(e.postData.contents);
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(["Tanggal", "Nama Barang", "Jumlah (Qty)",
+        "Harga Satuan (Rp)", "Total Harga (Rp)", "Kategori",
+        "Catatan / Notes"]);
+    }
+
+    var items = data.items;
+    var today = new Date();
+    var formattedDate = today.getDate() + "/" +
+      (today.getMonth() + 1) + "/" + today.getFullYear();
+
+    for (var i = 0; i &lt; items.length; i++) {
+      var item = items[i];
+      var qty   = Number(item.qty)   || 1;
+      var price = Number(item.price) || 0;
+      var total = qty * price;
+
+      sheet.appendRow([
+        formattedDate,
+        item.name     || "",
+        qty,
+        price,
+        total,
+        item.category || "Groceries",
+        item.notes    || ""
+      ]);
+    }
+
+    return ContentService
+      .createTextOutput(JSON.stringify({ success: true }))
+      .setMimeType(ContentService.MimeType.JSON);
+
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        success: false,
+        error: err.toString()
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}</pre>
+        </div>
+      </div>
+
+      <ol class="setup-steps">
+        <li><span class="num">04</span><span>Klik <strong>Save</strong> (Ctrl+S), lalu pilih <strong>Deploy &gt; New Deployment</strong>.</span></li>
+        <li><span class="num">05</span><span>Pilih Type: <strong>Web App</strong>, Execute as: <strong>Me</strong>, Access: <strong>Anyone</strong>, lalu klik <strong>Deploy</strong>.</span></li>
+        <li><span class="num">06</span><span>Salin <strong>Web App URL</strong> terbaru dan tempel pada menu Pengaturan di halaman ini.</span></li>
+      </ol>
+      <p class="field-hint">Setiap New Deployment menghasilkan URL baru. Selalu perbarui URL pada Pengaturan jika Anda membuat deployment ulang.</p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" id="btnDoneSetup">Tutup Panduan</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  "use strict";
+
+  var itemsList = [];
+  var selectedFile = null;
+  var categoryChartInstance = null;
+  var lastFocusedEl = null;
+
+  var CATEGORY_COLORS = {
+    Groceries: { bg: "#1D5F8A", text: "#1D5F8A" },
+    Jajan: { bg: "#C2412D", text: "#B33622" }
+  };
+
+  var uploadFrame = document.getElementById("uploadFrame");
+  var fileInput = document.getElementById("fileInput");
+  var cameraInput = document.getElementById("cameraInput");
+  var receiptPreview = document.getElementById("receiptPreview");
+  var placeholderView = document.getElementById("placeholderView");
+  var btnRemoveImage = document.getElementById("btnRemoveImage");
+  var btnScan = document.getElementById("btnScan");
+  var scanOverlay = document.getElementById("scanOverlay");
+  var selectedFileLabel = document.getElementById("selectedFileLabel");
+  var btnSend = document.getElementById("btnSendToSpreadsheet");
+  var itemsTableBody = document.getElementById("itemsTableBody");
+  var emptyStateRow = document.getElementById("emptyStateRow");
+  var settingsModal = document.getElementById("settingsModal");
+  var setupModal = document.getElementById("setupModal");
+
+  function getCsrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute("content") : "";
+  }
+
+  function formatRupiah(num) {
+    return new Intl.NumberFormat("id-ID", {
+      style: "currency",
+      currency: "IDR",
+      maximumFractionDigits: 0
+    }).format(num);
+  }
+
+  function escapeHtml(text) {
+    return String(text || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  function showToast(message, type) {
+    var container = document.getElementById("toastContainer");
+    if (!container) return;
+    var toast = document.createElement("div");
+    toast.className = "toast" + (type === "error" ? " is-error" : type === "success" ? " is-success" : "");
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(function () {
+      toast.remove();
+    }, 3600);
+  }
+
+  function openModal(modal, focusTarget) {
+    lastFocusedEl = document.activeElement;
+    modal.classList.add("is-open");
+    if (focusTarget) focusTarget.focus();
+  }
+
+  function closeModal(modal) {
+    modal.classList.remove("is-open");
+    if (lastFocusedEl && typeof lastFocusedEl.focus === "function") {
+      lastFocusedEl.focus();
+      lastFocusedEl = null;
+    }
+  }
+
+  function loadSettings() {
+    var geminiKey = localStorage.getItem("kp_gemini_api_key") || "";
+    var scriptUrl = localStorage.getItem("kp_script_url") || "";
+    var hasEnvGemini = !!(window.AppConfig && window.AppConfig.hasEnvGeminiKey);
+    var hasEnvScript = !!(window.AppConfig && window.AppConfig.hasEnvScriptUrl);
+
+    document.getElementById("inputGeminiKey").value = geminiKey;
+    document.getElementById("inputScriptUrl").value = scriptUrl;
+
+    var geminiReady = !!(geminiKey || hasEnvGemini);
+    var scriptReady = !!(scriptUrl || hasEnvScript);
+
+    var geminiText = geminiKey ? "Tersimpan di browser" : hasEnvGemini ? "Bawaan server" : "Mode Demo";
+    var sheetText = scriptUrl ? scriptUrl : hasEnvScript ? "Konfigurasi bawaan server" : "Belum diatur";
+    var sheetShort = scriptUrl ? "Tersimpan di browser" : hasEnvScript ? "Bawaan server" : "Belum diisi";
+
+    document.getElementById("targetSheetUrlText").textContent = sheetText;
+    document.getElementById("metaGeminiState").textContent = "Gemini: " + geminiText;
+    document.getElementById("metaSheetState").textContent = "Sheets: " + sheetShort;
+    document.getElementById("ticketGeminiStatus").textContent = geminiText;
+    document.getElementById("ticketSheetStatus").textContent = sheetShort;
+    document.getElementById("receiptModeFoot").textContent = geminiReady ? "Mode: Gemini aktif" : "Mode: Demo";
+    document.getElementById("receiptStamp").innerHTML = geminiReady ? "SIAP<br>IDR" : "DEMO<br>IDR";
+    document.getElementById("demoWarning").style.display = geminiReady ? "none" : "flex";
+
+    updateSendButtonState();
+    return scriptReady;
+  }
+
+  function updateSendButtonState() {
+    var scriptUrl = localStorage.getItem("kp_script_url") || "";
+    var hasEnvScript = !!(window.AppConfig && window.AppConfig.hasEnvScriptUrl);
+    btnSend.disabled = !((scriptUrl || hasEnvScript) && itemsList.length > 0);
+  }
+
+  function handleImageFile(file) {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      showToast("Ukuran foto maksimal 10 MB.", "error");
+      return;
+    }
+    selectedFile = file;
+    var reader = new FileReader();
+    reader.onload = function (e) {
+      receiptPreview.src = e.target.result;
+      receiptPreview.style.display = "block";
+      placeholderView.style.display = "none";
+      btnRemoveImage.style.display = "inline-flex";
+      uploadFrame.classList.add("has-image");
+      selectedFileLabel.textContent = file.name + " (" + Math.round(file.size / 1024) + " KB)";
+      btnScan.disabled = false;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function removeImage() {
+    selectedFile = null;
+    fileInput.value = "";
+    cameraInput.value = "";
+    receiptPreview.src = "";
+    receiptPreview.style.display = "none";
+    placeholderView.style.display = "grid";
+    btnRemoveImage.style.display = "none";
+    uploadFrame.classList.remove("has-image");
+    selectedFileLabel.textContent = "Belum ada file dipilih";
+    btnScan.disabled = true;
+  }
+
+  function processReceipt() {
+    if (!selectedFile) return;
+    scanOverlay.style.display = "flex";
+    btnScan.disabled = true;
+
+    var formData = new FormData();
+    formData.append("image", selectedFile);
+    formData.append("gemini_api_key", localStorage.getItem("kp_gemini_api_key") || "");
+
+    fetch("/upload-receipt", {
+      method: "POST",
+      headers: { "X-CSRF-TOKEN": getCsrfToken() },
+      body: formData
+    })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) throw new Error(body.message || "Gagal membaca foto struk.");
+          return body;
+        });
+      })
+      .then(function (data) {
+        scanOverlay.style.display = "none";
+        btnScan.disabled = false;
+        if (!data.success) {
+          showToast(data.message || "Gagal membaca struk.", "error");
+          return;
+        }
+        itemsList = (data.items || []).map(function (item) {
+          return {
+            name: item.name || "",
+            qty: Number(item.qty) || 1,
+            price: Number(item.price) || 0,
+            notes: item.notes || "",
+            category: item.category === "Jajan" || item.category === "Groceries" ? item.category : "Groceries"
+          };
+        });
+        renderTable();
+        if (data.demo) {
+          showToast("Mode Demo: 4 item contoh dimuat. Isi Gemini API Key untuk scan asli.", "info");
+        } else {
+          showToast("Berhasil mengekstrak " + itemsList.length + " baris dari struk.", "success");
+        }
+      })
+      .catch(function (err) {
+        scanOverlay.style.display = "none";
+        btnScan.disabled = false;
+        showToast(err.message || "Terjadi kesalahan saat membaca struk.", "error");
+      });
+  }
+
+  function renderTable() {
+    Array.from(itemsTableBody.querySelectorAll("tr")).forEach(function (tr) {
+      if (tr.id !== "emptyStateRow") tr.remove();
+    });
+
+    if (itemsList.length === 0) {
+      emptyStateRow.style.display = "table-row";
+    } else {
+      emptyStateRow.style.display = "none";
+      itemsList.forEach(function (item, idx) {
+        var tr = document.createElement("tr");
+        var cat = item.category === "Jajan" ? "Jajan" : "Groceries";
+        var catClass = cat === "Jajan" ? "is-jajan" : "is-groceries";
+        var rowNum = idx + 1;
+        tr.innerHTML =
+          '<td><input type="text" class="cell-input" data-field="name" data-index="' + idx + '" aria-label="Nama barang baris ' + rowNum + '" placeholder="Nama barang" value="' + escapeHtml(item.name) + '"></td>' +
+          '<td><input type="number" min="1" step="1" class="cell-input is-qty" data-field="qty" data-index="' + idx + '" aria-label="Jumlah baris ' + rowNum + '" value="' + item.qty + '"></td>' +
+          '<td><input type="number" min="0" step="100" class="cell-input is-num" data-field="price" data-index="' + idx + '" aria-label="Harga satuan baris ' + rowNum + '" value="' + item.price + '"></td>' +
+          '<td class="is-num mono-num" data-subtotal="' + idx + '" style="font-weight:600;white-space:nowrap;color:var(--blue);">' + formatRupiah(item.qty * item.price) + '</td>' +
+          '<td><button type="button" class="cat-toggle ' + catClass + '" data-action="toggle-cat" data-index="' + idx + '" aria-label="Ubah kategori baris ' + rowNum + ', saat ini ' + cat + '">' + cat + '</button></td>' +
+          '<td><input type="text" class="cell-input" data-field="notes" data-index="' + idx + '" aria-label="Catatan baris ' + rowNum + '" placeholder="Opsional" value="' + escapeHtml(item.notes) + '"></td>' +
+          '<td class="is-center"><button type="button" class="btn-danger-ghost" data-action="delete" data-index="' + idx + '" aria-label="Hapus baris ' + rowNum + '"><svg class="icon" aria-hidden="true"><use href="#kp-trash"/></svg></button></td>';
+        itemsTableBody.appendChild(tr);
+      });
+    }
+    calculateTotals();
+    updateSendButtonState();
+  }
+
+  function calculateTotals() {
+    var totalSpent = 0;
+    var totalItems = 0;
+    var catTotals = { Groceries: 0, Jajan: 0 };
+
+    itemsList.forEach(function (item, idx) {
+      var line = item.qty * item.price;
+      totalSpent += line;
+      totalItems += item.qty;
+      var cat = item.category === "Jajan" ? "Jajan" : "Groceries";
+      catTotals[cat] += line;
+      var subCell = itemsTableBody.querySelector('td[data-subtotal="' + idx + '"]');
+      if (subCell) subCell.textContent = formatRupiah(line);
+    });
+
+    document.getElementById("totalSpentText").textContent = formatRupiah(totalSpent);
+    document.getElementById("totalItemsText").textContent = totalItems + " unit";
+
+    var foot = document.getElementById("itemsTableFoot");
+    if (itemsList.length > 0) {
+      foot.style.display = "table-footer-group";
+      document.getElementById("footTotalQty").textContent = totalItems;
+      document.getElementById("footTotalSpent").textContent = formatRupiah(totalSpent);
+      document.getElementById("footCategorySummary").innerHTML =
+        '<span style="color:var(--data-groceries);">Groceries ' + formatRupiah(catTotals.Groceries) + '</span>' +
+        ' · <span style="color:var(--data-jajan);">Jajan ' + formatRupiah(catTotals.Jajan) + '</span>';
+    } else {
+      foot.style.display = "none";
+    }
+
+    var splitBar = document.getElementById("receiptSplitBar");
+    var splitG = document.getElementById("splitGroceries");
+    var splitJ = document.getElementById("splitJajan");
+    if (totalSpent > 0) {
+      splitG.style.width = ((catTotals.Groceries / totalSpent) * 100).toFixed(1) + "%";
+      splitJ.style.width = ((catTotals.Jajan / totalSpent) * 100).toFixed(1) + "%";
+      splitG.classList.toggle("is-empty", catTotals.Groceries <= 0);
+      splitJ.classList.toggle("is-empty", catTotals.Jajan <= 0);
+      splitBar.classList.toggle("has-single", catTotals.Groceries <= 0 || catTotals.Jajan <= 0);
+    } else {
+      splitG.style.width = "0%";
+      splitJ.style.width = "0%";
+      splitG.classList.remove("is-empty");
+      splitJ.classList.remove("is-empty");
+      splitBar.classList.remove("has-single");
+    }
+    renderCategoryChart(catTotals);
+  }
+
+  function renderCategoryChart(catTotals) {
+    var wrap = document.getElementById("categoryChartWrap");
+    var empty = document.getElementById("categoryChartEmpty");
+    var total = catTotals.Groceries + catTotals.Jajan;
+
+    if (total === 0) {
+      wrap.style.display = "none";
+      empty.style.display = "block";
+      if (categoryChartInstance) {
+        categoryChartInstance.destroy();
+        categoryChartInstance = null;
+      }
+      return;
+    }
+
+    if (typeof Chart === "undefined") {
+      wrap.style.display = "none";
+      empty.style.display = "block";
+      return;
+    }
+
+    wrap.style.display = "grid";
+    empty.style.display = "none";
+
+    var ctx = document.getElementById("categoryChart").getContext("2d");
+    if (categoryChartInstance) categoryChartInstance.destroy();
+
+    var activeCats = ["Groceries", "Jajan"].filter(function (c) { return catTotals[c] > 0; });
+    categoryChartInstance = new Chart(ctx, {
+      type: "doughnut",
+      data: {
+        labels: activeCats,
+        datasets: [{
+          data: activeCats.map(function (c) { return catTotals[c]; }),
+          backgroundColor: activeCats.map(function (c) { return CATEGORY_COLORS[c].bg; }),
+          borderColor: "#F7F2E9",
+          borderWidth: activeCats.length > 1 ? 2 : 0
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: true,
+        cutout: "62%",
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: function (c) {
+                return " " + formatRupiah(c.parsed);
+              }
+            }
+          }
+        }
+      }
+    });
+
+    var legend = document.getElementById("categoryLegend");
+    legend.innerHTML = "";
+    ["Groceries", "Jajan"].forEach(function (cat) {
+      if (catTotals[cat] === 0) return;
+      var pct = ((catTotals[cat] / total) * 100).toFixed(1);
+      var row = document.createElement("div");
+      row.className = "legend-row";
+      row.innerHTML =
+        '<span class="legend-label"><span class="legend-swatch" style="background:' + CATEGORY_COLORS[cat].bg + '"></span>' + cat + "</span>" +
+        '<span class="legend-val">' + pct + "% · " + formatRupiah(catTotals[cat]) + "</span>";
+      legend.appendChild(row);
+    });
+  }
+
+  function sendToSpreadsheet() {
+    var scriptUrl = localStorage.getItem("kp_script_url") || "";
+    var hasEnvScript = !!(window.AppConfig && window.AppConfig.hasEnvScriptUrl);
+    if (!scriptUrl && !hasEnvScript) {
+      showToast("Isi Google Apps Script URL di Pengaturan terlebih dahulu.", "error");
+      openModal(settingsModal, document.getElementById("inputScriptUrl"));
+      return;
+    }
+    if (itemsList.length === 0) return;
+
+    btnSend.disabled = true;
+    btnSend.textContent = "Mengirim...";
+
+    fetch("/log-to-spreadsheet", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-TOKEN": getCsrfToken()
+      },
+      body: JSON.stringify({ script_url: scriptUrl, items: itemsList })
+    })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) throw new Error(body.message || "Gagal mengirim ke Google Sheets.");
+          return body;
+        });
+      })
+      .then(function (data) {
+        btnSend.textContent = "Kirim ke Google Sheets";
+        if (data.success) {
+          showToast("Data berhasil dikirim ke Google Sheets.", "success");
+          itemsList = [];
+          renderTable();
+        } else {
+          updateSendButtonState();
+          showToast(data.message || "Gagal mengirim data.", "error");
+        }
+      })
+      .catch(function (err) {
+        btnSend.textContent = "Kirim ke Google Sheets";
+        updateSendButtonState();
+        showToast(err.message || "Terjadi kesalahan jaringan.", "error");
+      });
+  }
+
+  function copySetupCode() {
+    var rawText = document.getElementById("setupScriptCode").innerText;
+    var btn = document.getElementById("btnCopyCode");
+    var original = btn.innerHTML;
+
+    function done() {
+      btn.textContent = "Kode Tersalin";
+      showToast("Kode Apps Script disalin ke clipboard.", "success");
+      setTimeout(function () {
+        btn.innerHTML = original;
+      }, 2000);
+    }
+
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(rawText).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
+
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = rawText;
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        if (document.execCommand("copy")) done();
+        else showToast("Gagal menyalin kode. Salin secara manual.", "error");
+      } catch (e) {
+        showToast("Gagal menyalin kode. Salin secara manual.", "error");
+      } finally {
+        ta.remove();
+      }
+    }
+  }
+
+  /* Event bindings */
+  document.getElementById("btnPickFile").addEventListener("click", function () { fileInput.click(); });
+  document.getElementById("btnPickCamera").addEventListener("click", function () { cameraInput.click(); });
+  fileInput.addEventListener("change", function () { handleImageFile(this.files[0]); });
+  cameraInput.addEventListener("change", function () { handleImageFile(this.files[0]); });
+  btnRemoveImage.addEventListener("click", removeImage);
+  btnScan.addEventListener("click", processReceipt);
+  btnSend.addEventListener("click", sendToSpreadsheet);
+  document.getElementById("btnAddRow").addEventListener("click", function () {
+    itemsList.push({ name: "", qty: 1, price: 0, notes: "", category: "Groceries" });
+    renderTable();
+    var inputs = itemsTableBody.querySelectorAll('input[data-field="name"]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  });
+
+  ["dragenter", "dragover"].forEach(function (ev) {
+    uploadFrame.addEventListener(ev, function (e) {
+      e.preventDefault();
+      uploadFrame.classList.add("is-dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (ev) {
+    uploadFrame.addEventListener(ev, function (e) {
+      e.preventDefault();
+      uploadFrame.classList.remove("is-dragover");
+    });
+  });
+  uploadFrame.addEventListener("drop", function (e) {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+      handleImageFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  itemsTableBody.addEventListener("change", function (e) {
+    var target = e.target;
+    if (!target.dataset || target.dataset.field === undefined) return;
+    var idx = Number(target.dataset.index);
+    var field = target.dataset.field;
+    if (!itemsList[idx]) return;
+    if (field === "qty") itemsList[idx].qty = Math.max(1, parseInt(target.value, 10) || 1);
+    else if (field === "price") itemsList[idx].price = Math.max(0, parseFloat(target.value) || 0);
+    else itemsList[idx][field] = target.value;
+    calculateTotals();
+  });
+
+  itemsTableBody.addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    var idx = Number(btn.dataset.index);
+    if (!itemsList[idx]) return;
+    if (btn.dataset.action === "delete") {
+      itemsList.splice(idx, 1);
+      renderTable();
+    } else if (btn.dataset.action === "toggle-cat") {
+      itemsList[idx].category = itemsList[idx].category === "Groceries" ? "Jajan" : "Groceries";
+      renderTable();
+    }
+  });
+
+  document.getElementById("btnOpenSettings").addEventListener("click", function () {
+    openModal(settingsModal, document.getElementById("inputGeminiKey"));
+  });
+  document.getElementById("btnDemoOpenSettings").addEventListener("click", function () {
+    openModal(settingsModal, document.getElementById("inputGeminiKey"));
+  });
+  document.getElementById("btnFooterSettings").addEventListener("click", function () {
+    openModal(settingsModal, document.getElementById("inputGeminiKey"));
+  });
+  document.getElementById("btnCloseSettings").addEventListener("click", function () { closeModal(settingsModal); });
+  document.getElementById("btnCancelSettings").addEventListener("click", function () { closeModal(settingsModal); });
+  document.getElementById("settingsForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    localStorage.setItem("kp_gemini_api_key", document.getElementById("inputGeminiKey").value.trim());
+    localStorage.setItem("kp_script_url", document.getElementById("inputScriptUrl").value.trim());
+    loadSettings();
+    closeModal(settingsModal);
+    showToast("Pengaturan disimpan di browser.", "success");
+  });
+
+  document.getElementById("btnOpenSetup").addEventListener("click", function () {
+    openModal(setupModal, document.getElementById("btnCloseSetup"));
+  });
+  document.getElementById("btnOpenSetupBlue").addEventListener("click", function () {
+    openModal(setupModal, document.getElementById("btnCloseSetup"));
+  });
+  document.getElementById("btnCloseSetup").addEventListener("click", function () { closeModal(setupModal); });
+  document.getElementById("btnDoneSetup").addEventListener("click", function () { closeModal(setupModal); });
+  document.getElementById("btnCopyCode").addEventListener("click", copySetupCode);
+
+  [settingsModal, setupModal].forEach(function (modal) {
+    modal.addEventListener("click", function (e) {
+      if (e.target === modal) closeModal(modal);
+    });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      if (settingsModal.classList.contains("is-open")) closeModal(settingsModal);
+      if (setupModal.classList.contains("is-open")) closeModal(setupModal);
+    }
+  });
+
+  window.addEventListener("load", function () {
+    calculateTotals();
+  });
+
+  loadSettings();
+  renderTable();
+})();
+</script>
+{% endblock %}
