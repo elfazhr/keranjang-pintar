@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set active_page = 'analytics' %}
 
-{% block title %}KeranjangPintar: Ringkasan Pengeluaran Bulanan{% endblock %}
+{% block title %}Scanna{% endblock %}
 
 {% block head_extra %}
 <meta name="description" content="Lihat total belanja bulanan, perbandingan Groceries dan Jajan, serta rincian item dari Google Sheets Anda.">
@@ -14,10 +14,10 @@
 {% endblock %}
 
 {% block nav_actions %}
-<button type="button" class="nav-link" id="btnNavSetup" style="background:transparent;border:1px solid var(--line-strong);">
+<!-- <button type="button" class="nav-link" id="btnNavSetup" style="background:transparent;border:1px solid var(--line-strong);">
   <span class="nav-label">Panduan Setup</span>
   <span class="sr">Buka panduan Google Apps Script</span>
-</button>
+</button> -->
 {% endblock %}
 
 {% block content %}
@@ -161,7 +161,8 @@
   <div class="wrap blue-grid">
     <div class="blue-copy">
       <p class="eyebrow">Koneksi Data</p>
-      <h2 class="h2" id="guide-band-title">Membaca langsung lewat fungsi doGet().</h2>
+      <!-- <h2 class="h2" id="guide-band-title">Membaca langsung lewat fungsi doGet().</h2> -->
+      <h2 class="h2" id="guide-band-title">Secara langsung dari spreadsheet Anda.</h2>
       <p class="body-blue">Pastikan Google Apps Script Anda memiliki fungsi <code>doGet()</code> yang melayani parameter <code>action=getData</code> agar halaman ini dapat menarik baris belanja terbaru tanpa duplikasi data.</p>
       <div class="blue-actions">
         <button type="button" class="btn btn-on-blue" id="btnOpenSetupBlue">Salin Kode doGet()</button>
@@ -199,7 +200,7 @@
 {% endblock %}
 
 {% block footer_links %}
-<button type="button" id="btnFooterSetup" style="background:none;border:0;padding:0;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;">Panduan Apps Script</button>
+<button type="button" id="btnFooterSetup" style="background:none;border:0;padding:0;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;">Panduan Setup</button>
 {% endblock %}
 
 {% block modals %}
