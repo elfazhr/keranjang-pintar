@@ -3,6 +3,13 @@
    Scoped to .kp root; zero backdrop-filter, zero animated blur blobs for mobile performance.
 */
 
+.kp .footer-logo {
+  width: 150px;
+  height: auto;
+  object-fit: contain;
+  margin-right: 8px;
+}
+
 .kp {
   --wall: #EFE9DF;
   --paper: #F7F2E9;

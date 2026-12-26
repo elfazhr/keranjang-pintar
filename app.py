@@ -80,12 +80,12 @@ Rules:
 4. 'notes': A short note (e.g. brand, color, pack size) or an empty string.
 5. 'category': Classify the item as either 'Jajan' or 'Groceries'.
    - Use 'Groceries' for essential household monthly needs: staple foods (rice, oil, sugar, flour), dairy products, vegetables, fruits, cleaning supplies, toiletries, cooking ingredients, and similar household necessities.
-   - Use 'Jajan' for snacks, treats, impulse buys, beverages for pleasure (soda, boba, coffee), fast food, candy, chips, ice cream, and similar non-essential or indulgent items.
+   - Use 'Jajan' for snacks, treats, dinner, impulse buys, beverages for pleasure (soda, boba, coffee), fast food, candy, chips, ice cream, and similar non-essential or indulgent items.
 
 Example JSON output structure:
 [
   {"name": "Susu Kotak", "qty": 2, "price": 18500, "notes": "Chocolate Flavor", "category": "Groceries"},
-  {"name": "Chiki Balls", "qty": 3, "price": 5000, "notes": "Snack", "category": "Jajan"}
+  {"name": "Americano", "qty": 1, "price": 15000, "notes": "Starbucks", "category": "Jajan"}
 ]"""
 
 

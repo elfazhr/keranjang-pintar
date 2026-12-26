@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set active_page = 'dashboard' %}
 
-{% block title %}KeranjangPintar: Pemindai Struk Belanja{% endblock %}
+{% block title %}Scanna{% endblock %}
 
 {% block head_extra %}
 <script>
@@ -182,7 +182,7 @@
         Tujuan Google Sheets: <strong id="targetSheetUrlText">Belum diatur</strong>
       </p>
       <div class="section-actions">
-        <button type="button" class="btn-line" id="btnOpenSetup">Panduan Apps Script</button>
+        <button type="button" class="btn-line" id="btnOpenSetup">Panduan Setup</button>
         <button type="button" class="btn" id="btnSendToSpreadsheet" disabled>Kirim ke Google Sheets</button>
       </div>
     </div>
@@ -288,15 +288,28 @@
           </button>
         </div>
         <div class="code-scroll">
-          <pre id="setupScriptCode">function doPost(e) {
+          <pre id="setupScriptCode">
+function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
 
+    // Buat header otomatis jika sheet masih kosong
+    // if (sheet.getLastRow() === 0) {
+    //   sheet.appendRow(["Tanggal", "Nama Barang", "Jumlah (Qty)",
+    //     "Harga Satuan (Rp)", "Total Harga (Rp)", "Kategori",
+    //     "Catatan / Notes"]);
+    // }
     if (sheet.getLastRow() === 0) {
-      sheet.appendRow(["Tanggal", "Nama Barang", "Jumlah (Qty)",
-        "Harga Satuan (Rp)", "Total Harga (Rp)", "Kategori",
-        "Catatan / Notes"]);
+      sheet.appendRow([
+        "Tanggal",
+        "Nama Barang",
+        "Jumlah (Qty)",
+        "Harga Satuan (Rp)",
+        "Catatan / Notes",
+        "Total Harga (Rp)",
+        "Kategori"
+      ]);
     }
 
     var items = data.items;
@@ -304,7 +317,7 @@
     var formattedDate = today.getDate() + "/" +
       (today.getMonth() + 1) + "/" + today.getFullYear();
 
-    for (var i = 0; i &lt; items.length; i++) {
+    for (var i = 0; i < items.length; i++) {
       var item = items[i];
       var qty   = Number(item.qty)   || 1;
       var price = Number(item.price) || 0;
@@ -312,12 +325,12 @@
 
       sheet.appendRow([
         formattedDate,
-        item.name     || "",
+        item.name || "",
         qty,
         price,
+        item.notes || "",
         total,
-        item.category || "Groceries",
-        item.notes    || ""
+        item.category || ""
       ]);
     }
 
@@ -333,6 +346,64 @@
       }))
       .setMimeType(ContentService.MimeType.JSON);
   }
+}
+
+function doGet(e) {
+  try {
+    var action = (e && e.parameter && e.parameter.action) || "";
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (action === "getSheetNames") {
+      var sheets = ss.getSheets().map(function(s) {
+        return s.getName();
+      });
+      return ContentService.createTextOutput(
+        JSON.stringify({ success: true, sheets: sheets })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === "getData") {
+      var sheetName = (e && e.parameter && e.parameter.sheet) || null;
+      var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getActiveSheet();
+
+      if (!sheet) {
+        return ContentService.createTextOutput(
+          JSON.stringify({ success: false, error: "Sheet not found: " + sheetName })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var data = sheet.getDataRange().getValues();
+      if (data.length === 0) {
+        return ContentService.createTextOutput(
+          JSON.stringify({ success: true, sheetName: sheet.getName(), data: [] })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var headers = data[0];
+      var rows = [];
+      for (var i = 1; i < data.length; i++) {
+        var obj = {};
+        for (var j = 0; j < headers.length; j++) {
+          obj[headers[j]] = data[i][j];
+        }
+        rows.push(obj);
+      }
+
+      return ContentService.createTextOutput(
+        JSON.stringify({ success: true, sheetName: sheet.getName(), data: rows })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(
+      JSON.stringify({ success: false, error: "Unknown action: " + action })
+    ).setMimeType(ContentService.MimeType.JSON);
+
+  } catch (error) {
+    return ContentService.createTextOutput(
+      JSON.stringify({ success: false, error: error.toString() })
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
+}
 }</pre>
         </div>
       </div>
